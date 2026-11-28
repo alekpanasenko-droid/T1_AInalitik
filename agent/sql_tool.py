@@ -3,7 +3,7 @@ import re
 import sqlite3
 import time
 
-from .sources import get_source, _connect, query_schema
+from .sources import get_source, _connect, _quoted, query_schema
 
 FORBIDDEN = re.compile(r'(--|/\*|\*/|;|\b(attach|detach|pragma|insert|update|delete|drop|alter|create|replace|vacuum|reindex|analyze|load_extension)\b)', re.I)
 ALLOWED_FUNCTIONS = {'sum', 'avg', 'min', 'max', 'count', 'round', 'coalesce', 'nullif', 'abs',
@@ -52,6 +52,9 @@ def execute_readonly(sql, limit=500, source_id='portfolio'):
     except Exception as exc:
         if isinstance(exc, SQLRejected):
             raise
+        if isinstance(exc, sqlite3.OperationalError) and str(exc).startswith('no such table:'):
+            raise SQLRejected(f'{exc}. Для чтения исходных данных используй FROM '
+                              f'{_quoted(schema["table"])} с точным регистром имени.') from exc
         raise SQLRejected('SQL отклонён или не выполнен: ' + str(exc)) from exc
     finally:
         connection.close()

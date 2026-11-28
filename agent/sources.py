@@ -110,6 +110,12 @@ def inspect(source_id):
         count = con.execute('SELECT COUNT(*) FROM ' + _quoted(table)).fetchone()[0]
         sample = con.execute('SELECT * FROM ' + _quoted(table) + ' LIMIT 5').fetchall()
         sample = [dict(row) if isinstance(row, sqlite3.Row) else dict(zip([c['name'] for c in columns], row)) for row in sample]
+        years = None
+        if any(c['name'] == 'year' for c in columns):
+            values = con.execute('SELECT DISTINCT "year" FROM ' + _quoted(table)
+                                 + ' WHERE "year" IS NOT NULL ORDER BY "year" LIMIT 101').fetchall()
+            if len(values) <= 100:
+                years = [row[0] for row in values]
         missing = {}
         for col in columns:
             ident = _quoted(col['name'])
@@ -121,7 +127,7 @@ def inspect(source_id):
                                          + _quoted(table) + ' GROUP BY ' + group + ' HAVING COUNT(*)>1)').fetchone()[0]
     return {'id': source_id, 'name': source['name'], 'kind': source['kind'], 'table': table,
             'tables': available, 'records': count, 'columns': columns, 'missing': missing,
-            'duplicate_rows': duplicate_rows, 'sample': sample}
+            'duplicate_rows': duplicate_rows, 'sample': sample, 'years': years}
 
 
 def query_schema(source_id):

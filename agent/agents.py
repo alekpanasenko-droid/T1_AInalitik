@@ -8,7 +8,7 @@ from . import portfolio_models, project_dialog
 from .llm import complete_json, LLMError
 from .sql_tool import execute_readonly, SQLRejected
 from .store import dictionary, event, profile
-from .sources import inspect
+from .sources import inspect, _quoted
 
 SCHEMA = '''Table positions: as_of_date TEXT YYYY-MM-DD, snapshot_kind TEXT (MONTH_END/DAILY),
 side TEXT (ASSET/LIABILITY), product TEXT, currency TEXT (RUB/USD/EUR),
@@ -26,9 +26,15 @@ def source_schema(source_id):
     if source_id == 'portfolio':
         return SCHEMA
     data = inspect(source_id)
-    return ('Источник: ' + data['name'] + '. Таблица ' + data['table'] + '. Поля и типы: '
+    years = data['years']
+    periods = '' if years is None else '. Значения year по всей таблице: ' + json.dumps(years, default=str)
+    return ('Подключённый источник: ' + data['name'] + f'. Проверено строк: {data["records"]}. '
+            'Скопируй имя исходной таблицы в SQL дословно, '
+            'сохраняя регистр и двойные кавычки: FROM ' + _quoted(data['table']) + '. Поля и типы: '
             + ', '.join(c['name'] + ' ' + c['type'] for c in data['columns'])
-            + '. Пример строк: ' + json.dumps(data['sample'][:3], ensure_ascii=False, default=str)
+            + periods + '. Примеры строк (выборка): ' + json.dumps(data['sample'][:3], ensure_ascii=False, default=str)
+            + '. Проверяй наличие данных за запрошенный период запросом SQL по всей таблице. '
+            'Отсутствие периода в примерах не является основанием запрашивать уточнение.'
             + '. Используй только эту таблицу. Не предполагай, что это банковские данные.')
 
 
@@ -56,6 +62,10 @@ class BusinessAnalyst:
 Иначе status="ready", brief — точная формулировка метрики, дат, фильтров и группировки, title — краткое название, unit — единица. Ответ JSON.'''
         if source_id != 'portfolio':
             system = '''Ты бизнес-аналитик дата-агента. По схеме источника определи метрику, период, фильтры и разрез. Если они неоднозначны, верни JSON {"status":"clarify","message":"один конкретный вопрос"}. Если данных для метрики нет, верни status="refuse" и объяснение. Иначе верни {"status":"ready","brief":"точная постановка","title":"краткое название","unit":"единица, если известна"}. Не выдумывай поля и числа.'''
+            system += (' Источник уже подключён. На этом шаге ты готовишь постановку для SQL-инструмента, '
+                       'который прочитает все строки. Учитывай уточнения из диалога. Когда метрика, период '
+                       'и разрез определены и необходимые поля есть, верни ready и передай проверку '
+                       'значений SQL-инструменту. Предыдущие ошибки исполнения не описывают состояние источника.')
         context = '\n'.join(f'{m["role"]}: {m["content"]}' for m in history[-8:])
         result, usage = complete_json(system + '\n' + source_schema(source_id), f'История:\n{context}\nТекущий вопрос: {question}')
         status = result.get('status')
@@ -241,8 +251,8 @@ class Orchestrator:
                 try:
                     result = execute_readonly(proposal['sql'], source_id=source_id)
                 except SQLRejected as exc:
-                    feedback = str(exc)
-                    step(DataAnalyst.name, 'Ошибка инструмента', feedback)
+                    step(DataAnalyst.name, 'Ошибка инструмента', str(exc))
+                    feedback = f'{exc}\nПредыдущий SQL: {proposal["sql"]}'
                     if attempt == 0 and not model:
                         continue
                     raise
